@@ -1,7 +1,7 @@
 import { build } from "./build"
-import { Config, Frameworks, UILibraryAPI } from "./types.public"
+import { Config, UILibraryAPI } from "./types.public"
 
-export function createLibrary<const F extends Frameworks>(config: Config<F>): UILibraryAPI<F> {
+export function createLibrary<const C extends Config>(config: C): UILibraryAPI<C> {
   return {
     build: () => build(config),
     config,

@@ -126,7 +126,7 @@ export async function generateFrameworkTsconfig(
         .map((path: string) => {
           // Transform "../lib/style.ts" to "lib/style.ts" etc.
           if (path.startsWith("..")) {
-            return path.replace(/^\.\.\//, "")
+            return path.replace(/^(\.\.\/)+/, "")
           }
           return path
         })

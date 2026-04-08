@@ -1,7 +1,0 @@
-{
-  "extends": "../../packages/components/tsconfig.json",
-  "compilerOptions": {
-    "baseUrl": "."
-  },
-  "include": ["./**/*", "styles/**/*"]
-}

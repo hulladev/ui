@@ -1,9 +1,0 @@
-{
-  "extends": "../../packages/components/tsconfig.json",
-  "compilerOptions": {
-    "baseUrl": ".",
-    "jsx": "preserve",
-    "jsxImportSource": "solid-js"
-  },
-  "include": ["./**/*", "styles/**/*"]
-}

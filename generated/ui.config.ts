@@ -5,14 +5,20 @@ export const config: UILibrary = {
   url: "https://hulla.dev/docs/ui",
   author: "Samuel Hulla",
   frameworks: {
-    astro: "./astro",
     react: "./react",
-    solid: "./solid",
-    svelte: "./svelte",
-    vue: "./vue",
+    "react-unstyled": "./react-unstyled",
+  },
+  targetFrameworks: {
+    react: "react",
+    "react-unstyled": "react",
+  },
+  targetThemes: {
+    react: "styled",
+    "react-unstyled": "unstyled",
   },
   version: "0.0.0",
   copyFiles: {
-    shared: [{ src: "lib/style.ts", dest: "lib/style.ts", required: true }],
+    react: [{ src: "lib/style.ts", dest: "lib/style.ts", required: true }],
+    "react-unstyled": [{ src: "lib/style.ts", dest: "lib/style.ts", required: true }],
   },
 }

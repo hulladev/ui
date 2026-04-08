@@ -6,26 +6,54 @@ export const ui = createLibrary({
   author: "Samuel Hulla",
   url: "https://hulla.dev/docs/ui",
   tsconfigPath: "./tsconfig.json",
-  frameworks: ["astro", "react", "solid", "svelte", "vue"],
-  inputDirs: {
-    astro: "./src/astro",
-    react: "./src/react",
-    solid: "./src/solid",
-    svelte: "./src/svelte",
-    vue: "./src/vue",
-  },
-  outputDirs: {
-    rootDir: "../../generated",
-    frameworks: {
-      astro: "./astro",
-      react: "./react",
-      solid: "./solid",
-      svelte: "./svelte",
-      vue: "./vue",
+  outputRootDir: "../../generated",
+  targets: {
+    react: {
+      framework: "react",
+      theme: "styled",
+      inputDir: "./src/react",
+      outputDir: "./react",
+      copyFiles: [{ src: "lib/style.ts", dest: "lib/style.ts" }],
+      packageJson: {
+        modifier: (pkg) => ({
+          ...pkg,
+          dependencies: {
+            ...pkg.dependencies,
+            "@hulla/style": "catalog:",
+            react: "*",
+            "react-dom": "*",
+          },
+          devDependencies: {
+            ...pkg.devDependencies,
+            "@types/react": "*",
+            "@types/react-dom": "*",
+          },
+        }),
+      },
     },
-  },
-  copyFiles: {
-    shared: ["lib/style.ts"],
+    "react-unstyled": {
+      framework: "react",
+      theme: "unstyled",
+      inputDir: "./src/react",
+      outputDir: "./react-unstyled",
+      copyFiles: [{ src: "lib/style.ts", dest: "lib/style.ts" }],
+      packageJson: {
+        modifier: (pkg) => ({
+          ...pkg,
+          dependencies: {
+            ...pkg.dependencies,
+            "@hulla/style": "catalog:",
+            react: "*",
+            "react-dom": "*",
+          },
+          devDependencies: {
+            ...pkg.devDependencies,
+            "@types/react": "*",
+            "@types/react-dom": "*",
+          },
+        }),
+      },
+    },
   },
   tsconfig: {},
   packageJson: {
@@ -33,37 +61,11 @@ export const ui = createLibrary({
     installDevDepCommand: "bun add -d",
     modifier: (pkg) => ({
       ...pkg,
-      dependencies: {
-        ...pkg.dependencies,
-        "@hulla/style": "catalog:",
-      },
       devDependencies: {
         ...pkg.devDependencies,
         typescript: "*",
       },
     }),
-    frameworkModifiers: {
-      astro: (pkg) => ({
-        ...pkg,
-        dependencies: {
-          ...pkg.dependencies,
-          astro: "^5.0.0",
-        },
-      }),
-      react: (pkg) => ({
-        ...pkg,
-        dependencies: {
-          ...pkg.dependencies,
-          react: "*",
-          "react-dom": "*",
-        },
-        devDependencies: {
-          ...pkg.devDependencies,
-          "@types/react": "*",
-          "@types/react-dom": "*",
-        },
-      }),
-    },
   },
   scripts: {
     postBuild: 'cd ../.. && bun run prettier --write "./generated/**/*.{ts,tsx,md,json,css}"',

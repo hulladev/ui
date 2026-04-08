@@ -3,11 +3,17 @@ import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   createSourceFile,
+  Expression,
   forEachChild,
+  isAsExpression,
   isCallExpression,
   isIdentifier,
   isImportDeclaration,
   isNamedImports,
+  isObjectLiteralExpression,
+  isParenthesizedExpression,
+  isPropertyAssignment,
+  isSatisfiesExpression,
   isVariableStatement,
   Node,
   ScriptTarget,
@@ -15,12 +21,12 @@ import {
   SyntaxKind,
 } from "typescript"
 import { BuildCache } from "../buildCache"
-import { Frameworks } from "../types.public"
 import { resolvePathAlias, resolveTsconfigPath } from "./parser"
 
 type TransformFileParams = {
   dirent: Dirent
-  framework: Frameworks[number]
+  framework: string
+  theme?: string
   outputPath: string
   tsconfigPath?: string
   cache: BuildCache
@@ -30,6 +36,7 @@ type TransformFileParams = {
 export async function generateComponent({
   dirent,
   framework,
+  theme,
   outputPath,
   tsconfigPath,
   cache,
@@ -49,6 +56,7 @@ export async function generateComponent({
         generateComponent({
           dirent: subDirent,
           framework,
+          theme,
           outputPath: dirOutputPath,
           tsconfigPath,
           cache,
@@ -79,7 +87,8 @@ export async function generateComponent({
         sourcePath,
         dirent.parentPath,
         resolved,
-        framework
+        framework,
+        theme
       )
       const outputFilename = getGeneratedOutputFilename(dirent.name, framework)
       const destPath = join(outputPath, outputFilename)
@@ -94,7 +103,8 @@ async function transformFile(
   sourceFilePath: string,
   sourceFileDir: string,
   resolvedTsconfigPath: string,
-  framework: Frameworks[number]
+  framework: string,
+  theme?: string
 ): Promise<string> {
   const sourceFile = createSourceFile(sourceFilePath, fileContents, ScriptTarget.Latest, true)
 
@@ -102,6 +112,7 @@ async function transformFile(
   const importsToRemove = new Set<string>()
   const importsToAdd: { moduleSpecifier: string; importClause: string }[] = []
   const variablesToInline = new Map<string, { name: string; value: string }>()
+  const resolvedVariableBindings = new Map<string, string>()
 
   // Find all resolve() calls
   const resolveCallArgs: string[] = []
@@ -120,6 +131,28 @@ async function transformFile(
     forEachChild(node, findResolveCalls)
   }
   findResolveCalls(sourceFile)
+
+  sourceFile.statements.forEach((statement) => {
+    if (!isVariableStatement(statement)) {
+      return
+    }
+
+    statement.declarationList.declarations.forEach((declaration) => {
+      if (
+        isIdentifier(declaration.name) &&
+        declaration.initializer &&
+        isCallExpression(declaration.initializer) &&
+        isIdentifier(declaration.initializer.expression) &&
+        declaration.initializer.expression.text === "resolve" &&
+        declaration.initializer.arguments.length === 1
+      ) {
+        const arg = declaration.initializer.arguments[0]
+        if (arg && isIdentifier(arg)) {
+          resolvedVariableBindings.set(declaration.name.text, arg.text)
+        }
+      }
+    })
+  })
 
   // If no resolve calls, return original content
   if (resolveCallArgs.length === 0) {
@@ -197,9 +230,11 @@ async function transformFile(
               declaration.name.text === importInfo.exportedName
             ) {
               if (declaration.initializer) {
-                declarationValue = importedFileContents
-                  .substring(declaration.initializer.pos, declaration.initializer.end)
-                  .trim()
+                declarationValue = resolveContextualValue(
+                  declaration.initializer,
+                  importedFileContents,
+                  { framework, theme }
+                )
               }
             }
           })
@@ -260,10 +295,209 @@ async function transformFile(
     transformedContent = transformedContent.replace(resolveCallRegex, value)
   })
 
+  const resolvedLocals = new Map<string, { name: string; value: string }>()
+  resolvedVariableBindings.forEach((importedName, localName) => {
+    const resolvedValue = variablesToInline.get(importedName)
+    if (resolvedValue) {
+      resolvedLocals.set(localName, { name: localName, value: resolvedValue.value })
+    }
+  })
+
+  transformedContent = cleanupResolvedRuntimeArtifacts(transformedContent, resolvedLocals)
+
   return rewriteImportSpecifiers(transformedContent, framework)
 }
 
-export function getGeneratedOutputFilename(name: string, framework: Frameworks[number]): string {
+function resolveContextualValue(
+  expression: Expression,
+  fileContents: string,
+  context: { framework: string; theme?: string }
+): string {
+  let current: Expression | undefined = unwrapExpression(expression)
+
+  while (current && isObjectLiteralExpression(current)) {
+    const frameworkProperty = getObjectProperty(current, "framework")
+    if (frameworkProperty) {
+      current = unwrapExpression(getObjectProperty(frameworkProperty, context.framework))
+      if (!current) {
+        return "undefined"
+      }
+      continue
+    }
+
+    const themeProperty = getObjectProperty(current, "theme")
+    if (themeProperty) {
+      if (!context.theme) {
+        return "undefined"
+      }
+      current = unwrapExpression(getObjectProperty(themeProperty, context.theme))
+      if (!current) {
+        return "undefined"
+      }
+      continue
+    }
+
+    break
+  }
+
+  if (!current) {
+    return "undefined"
+  }
+
+  return fileContents.substring(current.pos, current.end).trim()
+}
+
+function getObjectProperty(expression: Expression, key: string): Expression | undefined {
+  const unwrappedExpression = unwrapExpression(expression)
+  if (!unwrappedExpression || !isObjectLiteralExpression(unwrappedExpression)) {
+    return undefined
+  }
+
+  for (const property of unwrappedExpression.properties) {
+    if (!isPropertyAssignment(property)) {
+      continue
+    }
+
+    const propertyName = property.name.getText()
+    if (propertyName === key || propertyName === `'${key}'` || propertyName === `"${key}"`) {
+      return property.initializer
+    }
+  }
+
+  return undefined
+}
+
+function unwrapExpression(expression: Expression | undefined): Expression | undefined {
+  let current = expression
+
+  while (current) {
+    if (isSatisfiesExpression(current) || isAsExpression(current)) {
+      current = current.expression
+      continue
+    }
+
+    if (isParenthesizedExpression(current)) {
+      current = current.expression
+      continue
+    }
+
+    return current
+  }
+
+  return current
+}
+
+function cleanupResolvedRuntimeArtifacts(
+  content: string,
+  variablesToInline: Map<string, { name: string; value: string }>
+): string {
+  let nextContent = content
+
+  variablesToInline.forEach(({ name, value }) => {
+    const escapedName = escapeRegExp(name)
+    const identifierPattern = `(?<![\\w$])${escapedName}(?![\\w$])`
+
+    if (value === "undefined") {
+      nextContent = nextContent.replace(
+        new RegExp(`${identifierPattern}\\s*\\?\\.\\s*\\([^)]*\\)`, "g"),
+        "undefined"
+      )
+      nextContent = nextContent.replace(
+        new RegExp(`${identifierPattern}\\s*\\([^)]*\\)`, "g"),
+        "undefined"
+      )
+    } else {
+      nextContent = nextContent.replace(
+        new RegExp(`${identifierPattern}\\s*\\?\\.\\s*\\(`, "g"),
+        `${name}(`
+      )
+    }
+
+    const undefinedDeclarationRegex = new RegExp(
+      `^[ \\t]*(const|let|var)\\s+${escapedName}\\s*=\\s*undefined\\s*\\n?`,
+      "gm"
+    )
+    if (value === "undefined") {
+      const withoutDeclaration = nextContent.replace(undefinedDeclarationRegex, "")
+      const remainingReferenceRegex = new RegExp(identifierPattern)
+      if (!remainingReferenceRegex.test(withoutDeclaration)) {
+        nextContent = withoutDeclaration
+      }
+    }
+  })
+
+  return stripUndefinedCnArgs(nextContent)
+}
+
+function stripUndefinedCnArgs(content: string): string {
+  const needle = "cn("
+  let cursor = 0
+  let output = ""
+
+  while (true) {
+    const start = content.indexOf(needle, cursor)
+    if (start === -1) {
+      output += content.slice(cursor)
+      return output
+    }
+
+    output += content.slice(cursor, start)
+
+    let index = start + needle.length
+    let depth = 1
+    while (index < content.length && depth > 0) {
+      const char = content[index]
+      if (char === "(") depth++
+      if (char === ")") depth--
+      index++
+    }
+
+    if (depth !== 0) {
+      output += content.slice(start)
+      return output
+    }
+
+    const inner = content.slice(start + needle.length, index - 1)
+    const args = splitTopLevelArgs(inner).filter((arg) => arg.trim() !== "undefined")
+    output += `cn(${args.join(", ")})`
+    cursor = index
+  }
+}
+
+function splitTopLevelArgs(value: string): string[] {
+  const args: string[] = []
+  let current = ""
+  let depthParen = 0
+  let depthBrace = 0
+  let depthBracket = 0
+
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i]
+
+    if (char === "," && depthParen === 0 && depthBrace === 0 && depthBracket === 0) {
+      args.push(current.trim())
+      current = ""
+      continue
+    }
+
+    current += char
+
+    if (char === "(") depthParen++
+    if (char === ")") depthParen--
+    if (char === "{") depthBrace++
+    if (char === "}") depthBrace--
+    if (char === "[") depthBracket++
+    if (char === "]") depthBracket--
+  }
+
+  if (current.trim()) {
+    args.push(current.trim())
+  }
+
+  return args
+}
+
+export function getGeneratedOutputFilename(name: string, framework: string): string {
   const indexVariantRegex = new RegExp(`^index\\..+\\.${escapeRegExp(framework)}((?:\\.[^.]+)+)$`)
   const indexVariantMatch = name.match(indexVariantRegex)
   if (indexVariantMatch) {
@@ -274,7 +508,7 @@ export function getGeneratedOutputFilename(name: string, framework: Frameworks[n
   return frameworkSuffixRegex.test(name) ? name.replace(frameworkSuffixRegex, "") : name
 }
 
-function rewriteImportSpecifiers(content: string, framework: Frameworks[number]): string {
+function rewriteImportSpecifiers(content: string, framework: string): string {
   const rewrite = (moduleSpecifier: string): string => {
     if (!isLikelyRelativeSpecifier(moduleSpecifier)) {
       return moduleSpecifier
@@ -311,7 +545,7 @@ function isLikelyRelativeSpecifier(specifier: string): boolean {
   return true
 }
 
-function stripFrameworkSuffix(specifier: string, framework: Frameworks[number]): string {
+function stripFrameworkSuffix(specifier: string, framework: string): string {
   const queryOrHashIndex = specifier.search(/[?#]/)
   const basePath = queryOrHashIndex >= 0 ? specifier.slice(0, queryOrHashIndex) : specifier
   const trailing = queryOrHashIndex >= 0 ? specifier.slice(queryOrHashIndex) : ""

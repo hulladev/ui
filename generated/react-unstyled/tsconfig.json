@@ -1,7 +1,12 @@
 {
   "extends": "../../packages/components/tsconfig.json",
   "compilerOptions": {
-    "baseUrl": "."
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./*"]
+    },
+    "jsx": "react-jsx",
+    "jsxImportSource": "react"
   },
   "include": ["./**/*", "styles/**/*", "hulla/**/*", "lib/style.ts"]
 }

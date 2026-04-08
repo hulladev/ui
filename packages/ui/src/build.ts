@@ -2,14 +2,48 @@ import { constants, Dirent } from "node:fs"
 import { access, copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve, sep } from "node:path"
 import { cwd } from "node:process"
+import type { PackageJson, TsConfigJson } from "type-fest"
 import { BuildCache } from "./buildCache"
 import { execAsync } from "./helpers/execAsync"
 import { generateComponent, getGeneratedOutputFilename } from "./helpers/generateComponent"
 import { generateFrameworkPackageJson } from "./helpers/generateFrameworkPackageJson"
 import { generateFrameworkTsconfig } from "./helpers/generateFrameworkTsconfig"
 import { dimPath, formatFramework, formatPath, log } from "./helpers/log"
-import { Config, CopyFileEntry, Frameworks, NormalizedCopyFile } from "./types.public"
+import {
+  Config,
+  CopyFileEntry,
+  Frameworks,
+  MultiTargetConfig,
+  NormalizedCopyFile,
+  SingleTargetConfig,
+  Targets,
+} from "./types.public"
 import { entries, validateFrameworkPath } from "./utils/objects"
+
+type NormalizedTarget = {
+  name: string
+  framework: string
+  theme?: string
+  inputDirs: string[]
+  outputDir: string
+  copyFiles: NormalizedCopyFile[]
+  packageJsonModifier?: (packageJson: PackageJson) => PackageJson
+  tsconfigModifier?: (config: TsConfigJson) => TsConfigJson
+}
+
+type NormalizedConfig = {
+  name: string
+  url?: string
+  version: string
+  author?: string | string[]
+  basePath?: string
+  tsconfigPath?: string
+  outputRootDir: string
+  packageJson: MultiTargetConfig<Targets>["packageJson"]
+  scripts: MultiTargetConfig<Targets>["scripts"]
+  tsconfig?: MultiTargetConfig<Targets>["tsconfig"]
+  targets: NormalizedTarget[]
+}
 
 async function findWorkspaceRoot(startPath: string): Promise<string> {
   let current = startPath
@@ -48,6 +82,81 @@ function normalizeRelPath(path: string): string {
   return path.split(sep).join("/")
 }
 
+function formatObjectKey(key: string): string {
+  return /^[$A-Z_][0-9A-Z_$]*$/i.test(key) ? key : `'${key}'`
+}
+
+function isMultiTargetConfig(config: Config): config is MultiTargetConfig<Targets> {
+  return "targets" in config
+}
+
+function toInputDirs(inputDir: string[] | string | undefined, targetName: string): string[] {
+  if (!inputDir) {
+    throw new Error(`Missing inputDir for target '${targetName}'`)
+  }
+
+  return Array.isArray(inputDir) ? inputDir : [inputDir]
+}
+
+function normalizeConfig(config: Config): NormalizedConfig {
+  if (isMultiTargetConfig(config)) {
+    return {
+      name: config.name,
+      url: config.url,
+      version: config.version,
+      author: config.author,
+      basePath: config.basePath,
+      tsconfigPath: config.tsconfigPath,
+      outputRootDir: config.outputRootDir,
+      packageJson: config.packageJson,
+      scripts: config.scripts,
+      tsconfig: config.tsconfig,
+      targets: entries(config.targets).map(([targetName, target]) => ({
+        name: String(targetName),
+        framework: target.framework,
+        theme: target.theme,
+        inputDirs: toInputDirs(target.inputDir, String(targetName)),
+        outputDir: target.outputDir,
+        copyFiles: [...(config.copyFiles ?? []), ...(target.copyFiles ?? [])].map(
+          normalizeCopyFileEntry
+        ),
+        packageJsonModifier: target.packageJson?.modifier,
+        tsconfigModifier: target.tsconfig?.modifier,
+      })),
+    }
+  }
+
+  const singleConfig = config as SingleTargetConfig<Frameworks>
+  return {
+    name: singleConfig.name,
+    url: singleConfig.url,
+    version: singleConfig.version,
+    author: singleConfig.author,
+    basePath: singleConfig.basePath,
+    tsconfigPath: singleConfig.tsconfigPath,
+    outputRootDir: singleConfig.outputDirs.rootDir,
+    packageJson: singleConfig.packageJson,
+    scripts: singleConfig.scripts,
+    tsconfig: singleConfig.tsconfig,
+    targets: entries(singleConfig.outputDirs.frameworks).map(([frameworkName, outputDir]) => {
+      const targetName = String(frameworkName)
+      return {
+        name: targetName,
+        framework: targetName,
+        theme: undefined,
+        inputDirs: toInputDirs(singleConfig.inputDirs[frameworkName], targetName),
+        outputDir,
+        copyFiles: [
+          ...(singleConfig.copyFiles?.shared ?? []),
+          ...(singleConfig.copyFiles?.[frameworkName] ?? []),
+        ].map(normalizeCopyFileEntry),
+        packageJsonModifier: singleConfig.packageJson.frameworkModifiers?.[frameworkName],
+        tsconfigModifier: singleConfig.tsconfig?.frameworkModifiers?.[frameworkName],
+      }
+    }),
+  }
+}
+
 async function collectExpectedOutputFiles(
   sourceRoot: string,
   framework: string
@@ -55,10 +164,10 @@ async function collectExpectedOutputFiles(
   const expected = new Set<string>()
 
   async function walk(currentPath: string): Promise<void> {
-    const entries = await readdir(currentPath, { withFileTypes: true })
+    const dirEntries = await readdir(currentPath, { withFileTypes: true })
 
     await Promise.all(
-      entries.map(async (entry) => {
+      dirEntries.map(async (entry) => {
         const entryPath = join(currentPath, entry.name)
         if (entry.isDirectory()) {
           await walk(entryPath)
@@ -83,10 +192,10 @@ async function pruneStaleOutputFiles(
   expectedFiles: Set<string>
 ): Promise<void> {
   async function walk(currentPath: string): Promise<void> {
-    const entries = await readdir(currentPath, { withFileTypes: true })
+    const dirEntries = await readdir(currentPath, { withFileTypes: true })
 
     await Promise.all(
-      entries.map(async (entry) => {
+      dirEntries.map(async (entry) => {
         const entryPath = join(currentPath, entry.name)
         if (entry.isDirectory()) {
           await walk(entryPath)
@@ -108,13 +217,11 @@ async function pruneStaleOutputFiles(
   await walk(outputRoot)
 }
 
-export async function build<const F extends Frameworks>(
-  config: Config<F>,
-  options: { force?: boolean } = {}
-): Promise<void> {
+export async function build(config: Config, options: { force?: boolean } = {}): Promise<void> {
   log.section("🏗️ Build")
 
-  const basepath = config.basePath ?? cwd()
+  const normalizedConfig = normalizeConfig(config)
+  const basepath = normalizedConfig.basePath ?? cwd()
   const workspaceRoot = await findWorkspaceRoot(basepath)
   const cache = new BuildCache(basepath)
   log.item(`workspace: ${dimPath(basepath)}`)
@@ -122,7 +229,6 @@ export async function build<const F extends Frameworks>(
     log.item(`root workspace: ${dimPath(workspaceRoot)}`)
   }
 
-  // Load cache unless force flag is set
   if (options.force) {
     log.item("cache: force rebuild enabled")
     cache.clear()
@@ -130,53 +236,47 @@ export async function build<const F extends Frameworks>(
     await cache.load()
   }
 
-  // Validate all framework paths
   log.section("🧭 Validate")
-  log.item("checking framework output paths")
+  log.item("checking target output paths")
   log.item(
-    `frameworks: ${entries(config.outputDirs.frameworks)
-      .map(([framework]) => formatFramework(String(framework)))
+    `targets: ${normalizedConfig.targets
+      .map((target) => `${formatFramework(target.name)} (${target.framework})`)
       .join(", ")}`
   )
-  for (const [framework, frameworkPath] of entries(config.outputDirs.frameworks)) {
-    // Validate paths are relative (start with './')
-    if (!frameworkPath.startsWith("./")) {
+  for (const target of normalizedConfig.targets) {
+    if (!target.outputDir.startsWith("./")) {
       throw new Error(
-        `Framework path for '${String(framework)}' must be relative (start with './'). Got: '${frameworkPath}'`
+        `Target output path for '${target.name}' must be relative (start with './'). Got: '${target.outputDir}'`
       )
     }
 
-    // Validate paths are within rootDir
-    validateFrameworkPath(basepath, config.outputDirs.rootDir, String(framework), frameworkPath)
+    validateFrameworkPath(basepath, normalizedConfig.outputRootDir, target.name, target.outputDir)
   }
 
   let componentsSkipped = 0
   let componentsRebuilt = 0
 
-  if (config.scripts.preBuild) {
+  if (normalizedConfig.scripts.preBuild) {
     log.section("🧪 Scripts")
     log.item("running pre-build script")
-    await execAsync(config.scripts.preBuild)
+    await execAsync(normalizedConfig.scripts.preBuild)
   }
 
-  const frameworksDirs = await Promise.all(
-    entries(config.inputDirs).map(async ([framework, paths]) => {
-      const pathsArray = Array.isArray(paths) ? paths : [paths]
-
+  const targetComponentDirs = await Promise.all(
+    normalizedConfig.targets.map(async (target) => {
       const dirsWithPackageJson = await Promise.all(
-        pathsArray.map(async (path) => {
-          const fullPath = join(basepath, path)
-          const entries = await readdir(fullPath, { withFileTypes: true })
+        target.inputDirs.map(async (inputDir) => {
+          const fullPath = join(basepath, inputDir)
+          const dirEntries = await readdir(fullPath, { withFileTypes: true })
 
-          // Filter for directories and check if they contain package.json
           const dirChecks = await Promise.all(
-            entries
+            dirEntries
               .filter((entry) => entry.isDirectory())
               .map(async (entry) => {
                 const packageJsonPath = join(fullPath, entry.name, "package.json")
                 try {
                   await access(packageJsonPath, constants.F_OK)
-                  return { name: entry.name, path: join(fullPath, entry.name), framework }
+                  return { name: entry.name, path: join(fullPath, entry.name), target }
                 } catch {
                   return null
                 }
@@ -184,7 +284,7 @@ export async function build<const F extends Frameworks>(
           )
 
           return dirChecks.filter(
-            (dir): dir is { name: string; path: string; framework: F[number] } => dir !== null
+            (dir): dir is { name: string; path: string; target: NormalizedTarget } => dir !== null
           )
         })
       )
@@ -194,14 +294,13 @@ export async function build<const F extends Frameworks>(
   ).then((dirs) => dirs.flat())
 
   await Promise.all(
-    frameworksDirs.map(async (component) => {
-      const { name, path, framework } = component
+    targetComponentDirs.map(async (component) => {
+      const { name, path, target } = component
 
       const files = await readdir(path, { withFileTypes: true })
-      const outputDir = join(config.outputDirs.rootDir, config.outputDirs.frameworks[framework])
+      const outputDir = join(normalizedConfig.outputRootDir, target.outputDir)
       const outputPath = join(basepath, outputDir, name)
 
-      // Collect all source file paths to check cache
       const sourceFiles: string[] = []
       async function collectFiles(dirPath: string, dirent: Dirent): Promise<void> {
         if (dirent.isDirectory()) {
@@ -215,7 +314,6 @@ export async function build<const F extends Frameworks>(
 
       await Promise.all(files.map((file) => collectFiles(path, file)))
 
-      // Check if component needs rebuilding
       const hasChanged = await cache.hasAnyFileChanged(sourceFiles)
 
       if (!hasChanged) {
@@ -224,7 +322,7 @@ export async function build<const F extends Frameworks>(
       }
 
       componentsRebuilt++
-      log.item(`${formatFramework(String(framework))} rebuilt component ${name}`)
+      log.item(`${formatFramework(target.name)} rebuilt component ${name}`)
       log.dimItem(dimPath(`${path} -> ${outputPath}`))
       await mkdir(outputPath, { recursive: true })
 
@@ -232,67 +330,64 @@ export async function build<const F extends Frameworks>(
         files.map((file) =>
           generateComponent({
             dirent: file,
-            framework,
+            framework: target.framework,
+            theme: target.theme,
             outputPath,
-            tsconfigPath: config.tsconfigPath,
+            tsconfigPath: normalizedConfig.tsconfigPath,
             cache,
           })
         )
       )
 
-      const expectedOutputFiles = await collectExpectedOutputFiles(path, String(framework))
+      const expectedOutputFiles = await collectExpectedOutputFiles(path, target.framework)
       await pruneStaleOutputFiles(outputPath, expectedOutputFiles)
     })
   )
 
-  // Process framework-level operations: copy files, generate package.json, generate tsconfig
-  const frameworkTargets = entries(config.outputDirs.frameworks).map(
-    ([framework, frameworkPath]) => ({
-      framework,
-      outputPath: join(basepath, config.outputDirs.rootDir, frameworkPath),
-    })
-  )
+  const outputTargets = normalizedConfig.targets.map((target) => ({
+    ...target,
+    outputPath: join(basepath, normalizedConfig.outputRootDir, target.outputDir),
+  }))
 
-  await Promise.all(frameworkTargets.map((target) => mkdir(target.outputPath, { recursive: true })))
+  await Promise.all(outputTargets.map((target) => mkdir(target.outputPath, { recursive: true })))
 
   let loggedCopySection = false
-  for (const { framework, outputPath: frameworkOutputPath } of frameworkTargets) {
-    if (!config.copyFiles) break
+  for (const target of outputTargets) {
+    if (target.copyFiles.length === 0) continue
 
-    const sharedFiles = config.copyFiles?.shared ?? []
-    const frameworkFiles = config.copyFiles?.[framework] ?? []
-    const allFilesToCopy = [...sharedFiles, ...frameworkFiles].map(normalizeCopyFileEntry)
-
-    if (allFilesToCopy.length === 0) continue
-
-    const inputPaths = config.inputDirs[framework as F[number]]
-    if (!inputPaths) continue
-    const firstInputPath = (Array.isArray(inputPaths) ? inputPaths[0] : inputPaths) as string
+    const firstInputPath = target.inputDirs[0]
+    if (!firstInputPath) continue
     const sourceDir = join(basepath, firstInputPath, "..")
 
-    for (const file of allFilesToCopy) {
+    for (const file of target.copyFiles) {
       const sourcePath = join(sourceDir, file.src)
-      const destPath = join(frameworkOutputPath, file.dest)
+      const destPath = join(target.outputPath, file.dest)
       const destDir = dirname(destPath)
 
       await mkdir(destDir, { recursive: true })
 
       try {
-        // Check if file needs copying using cache
         const hasChanged = await cache.hasFileChanged(sourcePath)
-        if (hasChanged) {
+        let destinationExists = true
+        try {
+          await access(destPath, constants.F_OK)
+        } catch {
+          destinationExists = false
+        }
+
+        if (hasChanged || !destinationExists) {
           if (!loggedCopySection) {
             log.section("📄 Copy Files")
             loggedCopySection = true
           }
           await copyFile(sourcePath, destPath)
           await cache.markFileProcessed(sourcePath)
-          log.item(`${formatFramework(String(framework))} copied ${file.src}`)
+          log.item(`${formatFramework(target.name)} copied ${file.src}`)
           log.dimItem(dimPath(`${sourcePath} -> ${destPath}`))
         }
       } catch (error) {
         log.error(
-          `failed copy for ${formatFramework(String(framework))} (${formatPath(file.src)})`,
+          `failed copy for ${formatFramework(target.name)} (${formatPath(file.src)})`,
           error
         )
       }
@@ -306,106 +401,131 @@ export async function build<const F extends Frameworks>(
     depCommand?: string
     devDepCommand?: string
   }> = []
-  for (const { framework, outputPath: frameworkOutputPath } of frameworkTargets) {
+  for (const target of outputTargets) {
+    const packageJsonModifier = normalizedConfig.packageJson.modifier
+    const targetPackageJsonModifier = target.packageJsonModifier
+
     const plan = await generateFrameworkPackageJson({
-      framework: String(framework),
-      outputPath: frameworkOutputPath,
-      packageJson: config.packageJson,
+      framework: target.name,
+      outputPath: target.outputPath,
+      packageJson: {
+        installDepCommand: normalizedConfig.packageJson.installDepCommand,
+        installDevDepCommand: normalizedConfig.packageJson.installDevDepCommand,
+        modifier: (pkg) => {
+          let nextPkg = packageJsonModifier ? packageJsonModifier(pkg) : pkg
+          if (targetPackageJsonModifier) {
+            nextPkg = targetPackageJsonModifier(nextPkg)
+          }
+          return nextPkg
+        },
+      },
       cache,
       executeInstall: false,
     })
     frameworkInstallPlans.push({
-      framework: String(framework),
-      outputPath: frameworkOutputPath,
+      framework: target.name,
+      outputPath: target.outputPath,
       depCommand: plan.depCommand,
       devDepCommand: plan.devDepCommand,
     })
   }
 
-  const hasInstallCommands = frameworkInstallPlans.length > 0
-  if (hasInstallCommands) {
+  if (frameworkInstallPlans.length > 0) {
     log.section("📥 Install")
     log.item("running bun install at root")
     await execAsync("bun install", { cwd: workspaceRoot })
   }
 
   log.section("⚙️ Tsconfig")
-  for (const { framework, outputPath: frameworkOutputPath } of frameworkTargets) {
-    const inputPaths = config.inputDirs[framework as F[number]]
-    if (!inputPaths) continue
-    const firstInputPath = (Array.isArray(inputPaths) ? inputPaths[0] : inputPaths) as string
+  for (const target of outputTargets) {
+    const firstInputPath = target.inputDirs[0]
+    if (!firstInputPath) continue
     const sourceTsconfigPath = join(basepath, firstInputPath, "tsconfig.json")
-    const userTsconfigAbsolute = resolve(basepath, config.tsconfigPath ?? "./tsconfig.json")
+    const userTsconfigAbsolute = resolve(
+      basepath,
+      normalizedConfig.tsconfigPath ?? "./tsconfig.json"
+    )
 
     try {
       await access(sourceTsconfigPath, constants.F_OK)
 
       await generateFrameworkTsconfig({
-        framework: String(framework),
+        framework: target.name,
         sourceTsconfigPath,
-        outputPath: frameworkOutputPath,
+        outputPath: target.outputPath,
         userTsconfigPath: userTsconfigAbsolute,
-        globalModifier: config.tsconfig?.modifier,
-        frameworkModifier: config.tsconfig?.frameworkModifiers?.[framework],
+        globalModifier: normalizedConfig.tsconfig?.modifier,
+        frameworkModifier: target.tsconfigModifier,
       })
     } catch {
       log.warn(
-        `${formatFramework(String(framework))} skipped tsconfig generation (missing source tsconfig)`
+        `${formatFramework(target.name)} skipped tsconfig generation (missing source tsconfig)`
       )
       log.dimItem(dimPath(sourceTsconfigPath))
     }
   }
 
-  // Generate ui.config.ts at rootDir
   log.section("📝 Config")
   log.item("generating ui.config.ts")
-  const uiConfigPath = join(basepath, config.outputDirs.rootDir, "ui.config.ts")
-  const authorString = Array.isArray(config.author)
-    ? `[${config.author.map((a) => `'${a}'`).join(", ")}]`
-    : `'${config.author}'`
+  const uiConfigPath = join(basepath, normalizedConfig.outputRootDir, "ui.config.ts")
+  const authorString = Array.isArray(normalizedConfig.author)
+    ? `[${normalizedConfig.author.map((a) => `'${a}'`).join(", ")}]`
+    : `'${normalizedConfig.author}'`
 
-  const frameworksEntries = entries(config.outputDirs.frameworks)
-    .map(([framework, path]) => `  ${String(framework)}: '${path}'`)
+  const frameworksEntries = normalizedConfig.targets
+    .map((target) => `  ${formatObjectKey(target.name)}: '${target.outputDir}'`)
+    .join(",\n")
+  const targetFrameworkEntries = normalizedConfig.targets
+    .map((target) => `  ${formatObjectKey(target.name)}: '${target.framework}'`)
+    .join(",\n")
+  const targetThemeEntries = normalizedConfig.targets
+    .map(
+      (target) =>
+        `  ${formatObjectKey(target.name)}: ${target.theme ? `'${target.theme}'` : "undefined"}`
+    )
     .join(",\n")
 
-  // Normalize copyFiles for output
   let copyFilesOutput = ""
-  if (config.copyFiles) {
-    const normalizedCopyFiles: Record<string, NormalizedCopyFile[]> = {}
-
-    for (const [key, files] of Object.entries(config.copyFiles)) {
-      if (files && files.length > 0) {
-        normalizedCopyFiles[key] = files.map(normalizeCopyFileEntry)
-      }
-    }
-
-    if (Object.keys(normalizedCopyFiles).length > 0) {
-      const formatFile = (f: NormalizedCopyFile) => {
-        const parts = [`src: '${f.src}'`, `dest: '${f.dest}'`, `required: ${f.required}`]
-        if (f.description) {
-          parts.push(`description: '${f.description}'`)
-        }
-        return `{ ${parts.join(", ")} }`
-      }
-
-      const copyFilesEntries = Object.entries(normalizedCopyFiles)
-        .map(
-          ([key, files]) => `    ${key}: [\n      ${files.map(formatFile).join(",\n      ")}\n    ]`
-        )
-        .join(",\n")
-
-      copyFilesOutput = `,\n  copyFiles: {\n${copyFilesEntries}\n  }`
+  const normalizedCopyFiles: Record<string, NormalizedCopyFile[]> = {}
+  for (const target of normalizedConfig.targets) {
+    if (target.copyFiles.length > 0) {
+      normalizedCopyFiles[target.name] = target.copyFiles
     }
   }
 
+  if (Object.keys(normalizedCopyFiles).length > 0) {
+    const formatFile = (file: NormalizedCopyFile) => {
+      const parts = [`src: '${file.src}'`, `dest: '${file.dest}'`, `required: ${file.required}`]
+      if (file.description) {
+        parts.push(`description: '${file.description}'`)
+      }
+      return `{ ${parts.join(", ")} }`
+    }
+
+    const copyFilesEntries = Object.entries(normalizedCopyFiles)
+      .map(
+        ([key, files]) =>
+          `    ${formatObjectKey(key)}: [\n      ${files.map(formatFile).join(",\n      ")}\n    ]`
+      )
+      .join(",\n")
+
+    copyFilesOutput = `,\n  copyFiles: {\n${copyFilesEntries}\n  }`
+  }
+
   const configLines = [
-    `  name: '${config.name}',`,
-    ...(config.url ? [`  url: '${config.url}',`] : []),
-    ...(config.author ? [`  author: ${authorString},`] : []),
+    `  name: '${normalizedConfig.name}',`,
+    ...(normalizedConfig.url ? [`  url: '${normalizedConfig.url}',`] : []),
+    ...(normalizedConfig.author ? [`  author: ${authorString},`] : []),
     `  frameworks: {`,
     frameworksEntries,
     `  },`,
-    `  version: '${config.version}'${copyFilesOutput}`,
+    `  targetFrameworks: {`,
+    targetFrameworkEntries,
+    `  },`,
+    `  targetThemes: {`,
+    targetThemeEntries,
+    `  },`,
+    `  version: '${normalizedConfig.version}'${copyFilesOutput}`,
   ]
 
   const uiConfigContent = `import type { UILibrary } from '@hulla/ui'
@@ -419,16 +539,14 @@ ${configLines.join("\n")}
   await writeFile(uiConfigPath, uiConfigContent, "utf-8")
   log.item(`wrote ui.config.ts: ${dimPath(uiConfigPath)}`)
 
-  if (config.scripts.postBuild) {
+  if (normalizedConfig.scripts.postBuild) {
     log.section("🧪 Scripts")
     log.item("running post-build script")
-    await execAsync(config.scripts.postBuild)
+    await execAsync(normalizedConfig.scripts.postBuild)
   }
 
-  // Save cache
   await cache.save()
 
-  // Log build metrics
   log.section("📊 Metrics")
   log.item(`components rebuilt: ${componentsRebuilt}`)
   log.item(`components skipped (cache): ${componentsSkipped}`)
