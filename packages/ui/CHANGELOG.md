@@ -1,5 +1,11 @@
 # @hulla/ui
 
+## 0.2.2
+
+### Patch Changes
+
+- dae8a72: Guide application developers and agents to use list [query], configure the source and destinations once, and reuse saved configuration for subsequent component adds and operation hooks.
+
 ## 0.2.1
 
 ### Patch Changes
