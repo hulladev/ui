@@ -1,9 +1,9 @@
 # `@hulla/ui`
 
-`@hulla/ui` is the source-component registry and deterministic generator used by the
-[`hulla` CLI](https://github.com/hulladev/cli). This repository is for library authors and
-contributors; application developers install components through `hulla` (CLI), not directly from this
-workspace.
+`@hulla/ui` gives you editable building blocks for Astro, React, Solid, and React Native.
+Install component source with the [`hulla` CLI](https://github.com/hulladev/cli). Use the defaults
+to get started, then adapt the composition, theme, or source to your app. Keep behavior such as
+keyboard navigation, focus, and form semantics intact as you change the design.
 
 The generator turns framework-specific source templates into complete, validated registries. The
 official component registry currently ships Astro, React, Solid, and React Native components; Svelte and Vue adapters
@@ -12,13 +12,15 @@ failed generation never leaves a partially updated registry.
 
 ## AI agent guidance
 
-Install the [@hulla/ui skill](https://github.com/hulladev/skills/tree/main/skills/ui) for package-specific guidance on installing and composing application components, shared themes, and native interactions:
+If you work with coding agents, install the [`ui` skill](https://github.com/hulladev/skills/tree/main/skills/ui)
+from your app directory. It teaches agents to start with the requested design and adapt installed primitives:
 
 ```sh
 npx skills add hulladev/skills --skill ui
 ```
 
-Choose your coding agent in the installer. See [installation and version compatibility](https://hulla.dev/docs/cli/agent-skills) before adding or updating skills in your application.
+Choose your coding agent in the installer and commit the project skill so future contributors can use it.
+See [installation and version compatibility](https://hulla.dev/docs/cli/agent-skills).
 
 ## Start developing
 
