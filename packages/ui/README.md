@@ -1,6 +1,7 @@
 # @hulla/ui
 
-Application developers install editable component source through the `hulla` CLI.
+Build your own UI from editable source components. Install them through the `hulla` CLI, then
+adapt the composition, theme, or source while keeping the interactions your app relies on.
 
 Configure the selected library and framework once, then reuse the saved settings:
 
@@ -24,10 +25,23 @@ See [config locations and the config-to-CLI mapping](https://hulla.dev/docs/cli/
 [operation hooks](https://github.com/hulladev/cli/blob/master/docs/ui-hooks.md),
 [UI commands](https://hulla.dev/docs/cli/ui), or [React Native components](https://hulla.dev/docs/ui/native).
 
-This npm package is the registry generator for **library authors**:
+## Working with coding agents
+
+Run this in your application directory to add the [`ui` skill](https://github.com/hulladev/skills/tree/main/skills/ui).
+It gives agents guidance for building and redesigning screens with the components you install.
+
+```sh
+npx skills add hulladev/skills --skill ui
+```
+
+Choose your agent in the installer and keep the installed skill in your project for other contributors.
+
+## Authoring a registry
+
+This npm package ships the registry generator for library authors:
 
 ```sh
 uigen --help
 ```
 
-See [generator authoring](https://github.com/hulladev/ui/tree/master/docs) and the optional [UI agent skill](https://github.com/hulladev/skills/tree/main/skills/ui).
+See [generator authoring](https://github.com/hulladev/ui/tree/master/docs).
