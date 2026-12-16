@@ -1,6 +1,6 @@
 {
   "name": "@hulla/ui",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Deterministic multi-framework source component library generator",
   "keywords": [
     "component-registry",

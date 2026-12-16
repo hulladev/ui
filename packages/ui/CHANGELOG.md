@@ -1,5 +1,11 @@
 # @hulla/ui
 
+## 0.2.3
+
+### Patch Changes
+
+- 1a89fe3: Keep the current heading highlighted through long examples with `tracking="heading"` on TableOfContents in Astro, React and Solid. Use `data-toc-scope` to keep a nested article’s headings out of its parent’s outline.
+
 ## 0.2.2
 
 ### Patch Changes
