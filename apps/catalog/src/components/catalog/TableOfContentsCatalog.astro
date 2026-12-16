@@ -4,19 +4,19 @@ import ComponentSource from "../ComponentSource.astro"
 import TableOfContentsPreview from "../previews/TableOfContentsPreview.astro"
 const usageSources = [
   {
-    code: '---\nimport TableOfContents from "@/ui/table-of-contents/table-of-contents.astro"\nimport TableOfContentsSection from "@/ui/table-of-contents/table-of-contents-section.astro"\n---\n\n<TableOfContents for="article"><span>On this page</span></TableOfContents>\n<main id="article">\n  <TableOfContentsSection id="overview" label="Overview">\n    <h2>Overview</h2>\n    <p>Your content goes here.</p>\n  </TableOfContentsSection>\n  <TableOfContentsSection id="details" label="Details">\n    <h2>Details</h2>\n  </TableOfContentsSection>\n</main>',
+    code: '---\nimport TableOfContents from "@/ui/table-of-contents/table-of-contents.astro"\nimport TableOfContentsSection from "@/ui/table-of-contents/table-of-contents-section.astro"\n---\n\n<TableOfContents for="article" tracking="heading"><span>On this page</span></TableOfContents>\n<main id="article">\n  <TableOfContentsSection id="overview" label="Overview">\n    <h2>Overview</h2>\n    <p>Your content goes here.</p>\n  </TableOfContentsSection>\n  <TableOfContentsSection id="details" label="Details">\n    <h2>Details</h2>\n  </TableOfContentsSection>\n</main>',
     filename: "src/components/article.astro",
     framework: "Astro",
     language: "astro" as const,
   },
   {
-    code: 'import { TableOfContents, TableOfContentsSection } from "@/ui/table-of-contents"\n\nexport function Article() {\n  return (\n    <>\n      <TableOfContents for="article">\n        <span>On this page</span>\n      </TableOfContents>\n      <main id="article">\n        <TableOfContentsSection id="overview" label="Overview">\n          <h2>Overview</h2>\n          <p>Your content goes here.</p>\n        </TableOfContentsSection>\n        <TableOfContentsSection id="details" label="Details">\n          <h2>Details</h2>\n        </TableOfContentsSection>\n      </main>\n    </>\n  )\n}',
+    code: 'import { TableOfContents, TableOfContentsSection } from "@/ui/table-of-contents"\n\nexport function Article() {\n  return (\n    <>\n      <TableOfContents for="article" tracking="heading">\n        <span>On this page</span>\n      </TableOfContents>\n      <main id="article">\n        <TableOfContentsSection id="overview" label="Overview">\n          <h2>Overview</h2>\n          <p>Your content goes here.</p>\n        </TableOfContentsSection>\n        <TableOfContentsSection id="details" label="Details">\n          <h2>Details</h2>\n        </TableOfContentsSection>\n      </main>\n    </>\n  )\n}',
     filename: "src/components/article.tsx",
     framework: "React",
     language: "tsx" as const,
   },
   {
-    code: 'import { TableOfContents, TableOfContentsSection } from "@/ui/table-of-contents"\n\nexport function Article() {\n  return (\n    <>\n      <TableOfContents for="article">\n        <span>On this page</span>\n      </TableOfContents>\n      <main id="article">\n        <TableOfContentsSection id="overview" label="Overview">\n          <h2>Overview</h2>\n          <p>Your content goes here.</p>\n        </TableOfContentsSection>\n        <TableOfContentsSection id="details" label="Details">\n          <h2>Details</h2>\n        </TableOfContentsSection>\n      </main>\n    </>\n  )\n}',
+    code: 'import { TableOfContents, TableOfContentsSection } from "@/ui/table-of-contents"\n\nexport function Article() {\n  return (\n    <>\n      <TableOfContents for="article" tracking="heading">\n        <span>On this page</span>\n      </TableOfContents>\n      <main id="article">\n        <TableOfContentsSection id="overview" label="Overview">\n          <h2>Overview</h2>\n          <p>Your content goes here.</p>\n        </TableOfContentsSection>\n        <TableOfContentsSection id="details" label="Details">\n          <h2>Details</h2>\n        </TableOfContentsSection>\n      </main>\n    </>\n  )\n}',
     filename: "src/components/article.tsx",
     framework: "Solid",
     language: "tsx" as const,
@@ -39,7 +39,11 @@ const usageSources = [
     the section with the strongest vertical viewport intersection, biased toward the top of the
     reading area. The offset excludes a top inset from tracking (96px by default); match it with the
     sections’ scroll-margin-top when customizing for a sticky header. Scrolling does not change
-    browser history.
+    browser history. When only headings are wrapped, use <code>tracking="heading"</code>. The
+    current link then changes when the next heading reaches the offset. The default
+    <code>tracking="section"</code> works well with full content blocks. Add <code
+      >data-toc-scope</code
+    > to a nested article to keep its headings out of the parent outline.
   </p>
   <article class="bench glass-panel" aria-label="Table of contents component preview">
     <div class="workbench">

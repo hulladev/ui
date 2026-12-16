@@ -34,6 +34,10 @@ export function connectTableOfContents(nav: HTMLElement) {
         )
       : []
     sections = sections.filter((section) => {
+      // A nested example may have its own outline. Its sections only
+      // belong to outlines targeting that scope or something inside it.
+      const scope = section.closest("[data-toc-scope]")
+      if (scope && scope !== target && target?.contains(scope)) return false
       const hiddenAncestor = section.closest("[hidden],[inert]")
       return !hiddenAncestor || !target?.contains(hiddenAncestor)
     })
@@ -86,11 +90,18 @@ export function connectTableOfContents(nav: HTMLElement) {
     let active = visible[0]
     const rawOffset = Number(nav.dataset.tocOffset ?? 96)
     const offset = Number.isFinite(rawOffset) ? Math.max(0, rawOffset) : 96
+    const headings = nav.dataset.tocTracking === "heading"
     let bestScore = -1
     for (const section of visible) {
       const scroller = scrollParent(section)
       const viewportTop =
         (scroller ? scroller.getBoundingClientRect().top + scroller.clientTop : 0) + offset
+      if (headings) {
+        // A heading may be just a single line above a long example. Keep its
+        // link current until the next heading reaches the reading position.
+        if (section.getBoundingClientRect().top <= viewportTop + 1) active = section
+        continue
+      }
       const viewportBottom = scroller
         ? scroller.getBoundingClientRect().top + scroller.clientTop + scroller.clientHeight
         : win.innerHeight
@@ -113,7 +124,7 @@ export function connectTableOfContents(nav: HTMLElement) {
         active = section
       }
     }
-    if (bestScore < 0) {
+    if (!headings && bestScore < 0) {
       // Preserve the last section the reader passed while the gap before the next one is visible.
       for (const section of visible) {
         const scroller = scrollParent(section)
@@ -134,8 +145,10 @@ export function connectTableOfContents(nav: HTMLElement) {
       if (atBottom && last.getBoundingClientRect().top < viewportBottom) active = last
     }
     links.forEach((link, index) => {
-      if (sections[index] === active) link.setAttribute("aria-current", "location")
-      else link.removeAttribute("aria-current")
+      if (sections[index] === active) {
+        if (link.getAttribute("aria-current") !== "location")
+          link.setAttribute("aria-current", "location")
+      } else link.removeAttribute("aria-current")
     })
   }
 
@@ -151,7 +164,16 @@ export function connectTableOfContents(nav: HTMLElement) {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["id", "data-toc-label", "data-toc-for", "data-toc-offset", "hidden", "inert"],
+    attributeFilter: [
+      "id",
+      "data-toc-label",
+      "data-toc-for",
+      "data-toc-offset",
+      "data-toc-tracking",
+      "data-toc-scope",
+      "hidden",
+      "inert",
+    ],
   })
   doc.addEventListener("scroll", schedule, { capture: true, passive: true })
   win.addEventListener("resize", schedule)

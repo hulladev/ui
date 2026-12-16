@@ -7,10 +7,12 @@ export type TableOfContentsProps = JSX.IntrinsicElements["nav"] & {
   for: string
   /** Top viewport inset in pixels. Match the sections' scroll-margin-top. */
   offset?: number
+  /** Track a heading until the next one passes the offset, or compare visible section areas. */
+  tracking?: "heading" | "section"
 }
 
 export function TableOfContents(props: TableOfContentsProps) {
-  const [local, rest] = splitProps(props, ["children", "class", "for", "offset", "ref"])
+  const [local, rest] = splitProps(props, ["children", "class", "for", "offset", "tracking", "ref"])
   const element = createMutableRef<HTMLElement>(null)
   exposeRef(local.ref, () => element.current as HTMLElement)
   onMountEffect(() => {
@@ -25,6 +27,7 @@ export function TableOfContents(props: TableOfContentsProps) {
       data-slot="table-of-contents"
       data-toc-for={local.for}
       data-toc-offset={local.offset ?? 96}
+      data-toc-tracking={local.tracking}
       class={cn("grid gap-3 text-sm text-foreground", local.class)}
     >
       {local.children}

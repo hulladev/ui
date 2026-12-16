@@ -8,6 +8,8 @@ export type TableOfContentsProps = ComponentPropsWithRef<"nav"> & {
   for: string
   /** Top viewport inset in pixels. Match the sections' scroll-margin-top. */
   offset?: number
+  /** Track a heading until the next one passes the offset, or compare visible section areas. */
+  tracking?: "heading" | "section"
 }
 
 export function TableOfContents({
@@ -15,6 +17,7 @@ export function TableOfContents({
   className,
   for: target,
   offset = 96,
+  tracking,
   ref,
   ...props
 }: TableOfContentsProps) {
@@ -32,6 +35,7 @@ export function TableOfContents({
       data-slot="table-of-contents"
       data-toc-for={target}
       data-toc-offset={offset}
+      data-toc-tracking={tracking}
       className={cn("grid gap-3 text-sm text-foreground", className)}
     >
       {children}

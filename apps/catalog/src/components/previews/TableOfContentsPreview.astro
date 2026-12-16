@@ -13,7 +13,13 @@ import ComponentPreview from "../ComponentPreview.astro"
     <div>
       <TableOfContents for="toc-guide"><span>On this page</span></TableOfContents>
     </div>
-    <div id="toc-guide" class="h-80 overflow-y-auto" tabindex="0" aria-label="Example article">
+    <div
+      id="toc-guide"
+      data-toc-scope
+      class="h-80 overflow-y-auto"
+      tabindex="0"
+      aria-label="Example article"
+    >
       <TableOfContentsSection id="toc-overview" label="Overview">
         <div class="min-h-96 space-y-4">
           <h3>Give every section an address</h3><p>
@@ -52,10 +58,13 @@ import ComponentPreview from "../ComponentPreview.astro"
     </div>
     <div class="grid gap-6 md:grid-cols-[10rem_minmax(0,1fr)]">
       <div>
-        <TableOfContents for="toc-playground-content"><span>On this page</span></TableOfContents>
+        <TableOfContents for="toc-playground-content" tracking="heading"
+          ><span>On this page</span></TableOfContents
+        >
       </div>
       <div
         id="toc-playground-content"
+        data-toc-scope
         class="h-64 overflow-y-auto"
         tabindex="0"
         aria-label="Playground article"
